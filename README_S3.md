@@ -1,66 +1,68 @@
-# S3-compatible project storage
+# S3-совместимое хранилище проектов SpineTool2
 
-**Developer:** Yana Dmitrienko (DmitrienkoYana)  
-**Version:** 0.1.0 (experimental)  
-**Development period:** November–December 2026  
-**Status:** Preliminary testing
+- **Разработчик:** Яна Дмитриенко (DmitrienkoYana)
+- **Версия:** 0.1.0 (экспериментальная)
+- **Период разработки:** ноябрь — декабрь 2026 г.
+- **Статус:** предварительное тестирование
 
-Developed as part of a bachelor's thesis at Peter the Great St. Petersburg Polytechnic University. This contribution extends the existing SpineTool2 project; the original project authors and license notices are retained. Modified version: December 2026. See `licenses/LICENSE (spinetool)` (GNU GPL v3).
+Модуль разработан в рамках выпускной квалификационной работы в СПбПУ. Он расширяет функциональность существующего проекта SpineTool2; сведения об авторах исходного проекта и лицензионные уведомления сохранены. Дата модификации: декабрь 2026 г. Лицензия — GNU GPL v3, см. `licenses/LICENSE (spinetool)`.
 
-## Overview
+## Назначение модуля
 
-The storage layer connects S3-compatible object storage to a local SpineTool2 workspace without changing the segmentation algorithms. Computation and project editing remain local. Synchronization is manually initiated, at file granularity, and runs in a Qt worker thread when launched from the GUI.
+Модуль обеспечивает взаимодействие локального рабочего пространства SpineTool2 с S3-совместимым объектным хранилищем без изменения алгоритмов сегментации. Вычисления и редактирование проектов выполняются локально. Синхронизация запускается пользователем, производится на уровне отдельных файлов и при вызове из графического интерфейса выполняется в рабочем потоке Qt.
 
-- Upload a saved project folder or the currently open saved project.
-- Discover projects by their synchronization manifests and download them to empty local directories.
-- Browse and download raw TIFF images from a separate namespace.
-- Reuse SHA-256 digests when file size and modification time match the previous manifest.
-- Compare local, common-base and remote manifests before uploading changes.
-- Resolve supported file conflicts using an explicit local/cloud/both decision and retain backups.
-- Display transfer progress and operation status; collect scan and transfer metrics.
+Основные возможности:
 
-## 1. Installation
+- Отправка сохранённой папки проекта или текущего сохранённого проекта в S3.
+- Поиск проектов в хранилище по манифестам синхронизации и скачивание в пустые локальные директории.
+- Просмотр списка исходных TIFF-изображений и скачивание из отдельного пространства ключей.
+- Повторное использование контрольных сумм SHA-256 при совпадении размера и времени изменения файла с предыдущим манифестом.
+- Сравнение локального состояния, общего базового состояния и удалённого манифеста перед отправкой изменений.
+- Разрешение поддерживаемых конфликтов с явным выбором локальной, облачной или обеих версий и сохранением резервных копий.
+- Отображение прогресса и состояния операций, сбор метрик сканирования и передачи данных.
 
-Use the existing SpineTool2 installation procedure in `README.md`. Install the following packages into the **same Python environment used to run SpineTool2** if they are not already installed:
+## 1. Установка
+
+Установите SpineTool2 согласно инструкции в основном `README.md`. Если необходимые пакеты ещё не установлены, выполните команду **в том же окружении Python, в котором запускается SpineTool2**:
 
 ```sh
 python -m pip install boto3==1.44.6 python-dotenv==1.2.4
 ```
 
-They are also listed in `pip_requirements.txt`. For installations using the bundled Python environment, run the equivalent command with that environment's interpreter (on Windows, `external\python-env\python.exe` if present). Do not install a separate PyTorch or CUDA stack solely for the storage feature.
+Эти зависимости также включены в `pip_requirements.txt`. Если приложение использует встроенное окружение Python, выполните аналогичную команду с его интерпретатором (в Windows — `external\python-env\python.exe`, если он существует). Для работы с хранилищем не требуется отдельно устанавливать PyTorch или CUDA.
 
-## 2. Configure S3
+## 2. Настройка подключения к S3
 
-Create a machine-local `.env` in the repository root using `.env.s3.example.txt` as an example. Do not overwrite an existing configuration. Never commit actual credentials or upload `.env` as project data. The GUI reads this file through `python-dotenv`; existing environment variables take precedence. Boto3 resolves credentials through its standard credential chain (environment variables or an appropriate AWS profile).
+В корне репозитория создайте локальный файл `.env` на основе `.env.s3.example.txt`. Если `.env` уже существует, не перезаписывайте его. Не добавляйте реальные ключи доступа в Git и не отправляйте `.env` в S3 как часть проекта. Графический интерфейс загружает этот файл через `python-dotenv`; уже заданные переменные окружения имеют приоритет. Boto3 использует стандартный механизм поиска учётных данных (переменные окружения или соответствующий профиль AWS).
 
-| Variable | Purpose |
+| Переменная | Назначение |
 |---|---|
-| `SPINETOOL_S3_ENDPOINT` | S3 endpoint URL; GUI permits HTTP only on loopback and requires HTTPS for remote hosts |
-| `SPINETOOL_S3_BUCKET` | Existing accessible bucket |
-| `SPINETOOL_S3_PREFIX` | Project namespace (default `projects`) |
-| `SPINETOOL_S3_IMAGES_PREFIX` | Raw TIFF namespace (default `images`); must not overlap projects |
-| `AWS_DEFAULT_REGION` | Region (default `us-east-1`) |
-| `AWS_ACCESS_KEY_ID` | Access key, when using environment credentials |
-| `AWS_SECRET_ACCESS_KEY` | Secret key, when using environment credentials |
+| `SPINETOOL_S3_ENDPOINT` | URL S3 API; графический интерфейс допускает HTTP только для loopback-адресов, для удалённых серверов требуется HTTPS |
+| `SPINETOOL_S3_BUCKET` | Имя существующего доступного бакета |
+| `SPINETOOL_S3_PREFIX` | Пространство ключей проектов (по умолчанию `projects`) |
+| `SPINETOOL_S3_IMAGES_PREFIX` | Пространство ключей исходных TIFF (по умолчанию `images`); не должно пересекаться с пространством проектов |
+| `AWS_DEFAULT_REGION` | Регион (по умолчанию `us-east-1`) |
+| `AWS_ACCESS_KEY_ID` | Идентификатор ключа доступа при использовании переменных окружения |
+| `AWS_SECRET_ACCESS_KEY` | Секретный ключ при использовании переменных окружения |
 
-Use a dedicated test bucket or isolated test prefixes and least-privilege credentials. For project operations, access is needed to list the appropriate keys, read and write objects/manifests, and read/write the conflict backup namespace when choosing the local version. Raw TIFF browsing/download requires list/read permissions. CLI `check` uses HeadBucket. Do not grant DeleteObject merely to use the GUI. Bucket creation is not performed by SpineTool2.
+Для тестирования используйте отдельный бакет или изолированные тестовые префиксы и учётные данные с минимально необходимыми правами. Для работы с проектами требуется разрешение получать списки соответствующих ключей, читать и записывать объекты и манифесты, а также читать и записывать резервные копии конфликтов при выборе локальной версии. Для просмотра и скачивания исходных TIFF достаточно разрешений на получение списка и чтение. Команда CLI `check` использует HeadBucket. Для работы через графический интерфейс не требуется выдавать право DeleteObject. SpineTool2 не создаёт бакеты автоматически.
 
-### Local smoke test with Moto (optional)
+### Локальная проверка с Moto (необязательно)
 
-Use a separate terminal and a local Python environment for the mock S3 server:
+Для запуска имитатора S3 используйте отдельный терминал и локальное окружение Python:
 
 ```sh
 python -m pip install "moto[server]"
 moto_server -H 127.0.0.1 -p 5000
 ```
 
-In the repository's Python environment, create a fresh test bucket (only on the loopback mock endpoint):
+В окружении Python приложения создайте новый тестовый бакет (только для локального имитатора на указанном адресе):
 
 ```sh
 python -c "import boto3; c=boto3.client('s3',endpoint_url='http://127.0.0.1:5000',region_name='us-east-1',aws_access_key_id='local-test',aws_secret_access_key='local-test'); c.create_bucket(Bucket='spinetool-local')"
 ```
 
-Example `.env` for this local mock only:
+Пример `.env` исключительно для этого локального имитатора:
 
 ```dotenv
 SPINETOOL_S3_ENDPOINT=http://127.0.0.1:5000
@@ -72,55 +74,79 @@ AWS_ACCESS_KEY_ID=local-test
 AWS_SECRET_ACCESS_KEY=local-test
 ```
 
-For an existing RustFS installation, use its configured S3 API endpoint and dedicated test bucket instead. Do not use a web console port as the API endpoint. The sample credentials above are for local testing only.
+Если RustFS уже установлен, используйте настроенный адрес его S3 API и отдельный тестовый бакет. Не подставляйте порт веб-консоли вместо порта API. Приведённые выше учётные данные предназначены только для локального тестирования.
 
-## 3. GUI workflow
+## 3. Работа через графический интерфейс
 
-Start SpineTool2 using the existing `python start.py` procedure. Alternatively, run `python scripts/s3_gui_preview.py` for a standalone storage-menu demo without the full project-analysis application.
+Запустите SpineTool2 обычной командой из корня репозитория:
 
-The current S3 menu is in Russian:
+```sh
+python start.py
+```
 
-| Menu action | Behavior |
+Для отдельной демонстрации меню хранилища без запуска полного приложения анализа проектов можно использовать `python scripts/s3_gui_preview.py`.
+
+В текущей версии доступны четыре пункта меню S3:
+
+| Пункт меню | Действие |
 |---|---|
-| Синхронизировать папку в S3… | Select a local project folder and an S3 project name; confirm upload/sync |
-| Отправить текущий сохранённый проект в S3… | Sync the folder containing the current `project_description.json` after confirmation |
-| Скачать и открыть проект из S3… | List project manifests, select a project, download into an empty directory, optionally open it |
-| Скачать исходный TIFF из S3… | List TIFF/TIFF objects in the image namespace, download to a new local TIFF filename |
+| Синхронизировать папку в S3… | Выбрать локальную папку проекта и имя проекта в S3, подтвердить отправку или синхронизацию |
+| Отправить текущий сохранённый проект в S3… | После подтверждения синхронизировать папку, в которой находится `project_description.json` текущего проекта |
+| Скачать и открыть проект из S3… | Получить список проектов по манифестам, выбрать проект, скачать в пустую директорию и при необходимости открыть |
+| Скачать исходный TIFF из S3… | Получить список TIFF-объектов в пространстве изображений и скачать выбранный файл под новым локальным именем |
 
-Before any sync, save the project, finish processing, and stop editing files. Select only a dedicated project folder containing approved test data. Do not select the repository root, home directory, or a directory with secrets, symbolic links, junctions or unrelated files. Use one writer at a time, and use a stable unique cloud project name per workspace. Keep backups outside the synchronized folder.
+Перед каждой синхронизацией сохраните проект, дождитесь окончания обработки и прекратите редактирование файлов. Выбирайте только отдельную папку проекта с разрешёнными тестовыми данными. Не выбирайте корень репозитория, домашнюю директорию или папку с секретами, символическими ссылками, junctions (точками соединения каталогов Windows) либо посторонними файлами. Запись в один проект должна выполняться только одним пользователем за раз. Используйте постоянное уникальное имя облачного проекта для каждого рабочего пространства. Храните резервные копии вне синхронизируемой папки.
 
-Example acceptance scenario:
+### Рекомендуемый сценарий проверки
 
-1. Create a disposable local project with a valid project description and sample image.
-2. Upload it to a new test project prefix. Confirm success and transferred-file count.
-3. Repeat sync without changing data. Expect zero project files uploaded and zero rehashed files if timestamps are preserved; the manifest may still be written.
-4. Change one ordinary test file, save it, and sync. Expect only that file to be uploaded.
-5. Download into a new empty local directory. Confirm SHA-256 verification and open the downloaded project. Do not edit the original and downloaded copies simultaneously.
-6. Test divergent edits sequentially on two disposable copies. Confirm that a conflict blocks the normal upload. Resolve only after inspecting the chosen versions and backup locations.
+1. Создайте отдельный локальный тестовый проект с корректным файлом описания и тестовым изображением.
+2. Отправьте его в новый тестовый префикс S3. Проверьте успешное завершение и количество переданных файлов.
+3. Повторите синхронизацию без изменения данных. Ожидается, что ни один файл проекта не будет повторно загружен, а при сохранении временных меток не потребуется повторный расчёт контрольных сумм. Сам манифест может быть записан повторно.
+4. Измените один обычный тестовый файл, сохраните изменения и выполните синхронизацию. Ожидается передача только этого файла.
+5. Скачайте проект в новую пустую локальную директорию. Проверьте контроль SHA-256 и открытие скачанного проекта. Не редактируйте исходную и скачанную копии одновременно.
+6. Последовательно внесите различающиеся изменения в две тестовые копии проекта. Убедитесь, что при конфликте обычная отправка блокируется. Разрешайте конфликт только после проверки версий и расположения резервных копий.
 
-For raw TIFF testing, place an authorized test image under `images/` using the test storage's existing client or console. The GUI lists `.tif` and `.tiff` files, downloads the selected revision, verifies the size, and verifies SHA-256 if object metadata includes `sha256`. A digest is computed even if remote SHA-256 is absent, but that is not an independent integrity check. ETag is not treated as a SHA-256 digest. The destination must not already exist. After download, create a project using the existing File menu and select the TIFF.
+### Скачивание исходных TIFF
 
-## 4. Data layout and synchronization
+Поместите разрешённое тестовое изображение в пространство `images/` через имеющийся клиент или консоль тестового хранилища. Графический интерфейс отображает файлы `.tif` и `.tiff`, скачивает выбранную версию, проверяет размер и контрольную сумму SHA-256, если метаданные объекта содержат `sha256`.
+
+При отсутствии удалённой контрольной суммы SHA-256 она всё равно вычисляется локально, но это не является независимой проверкой целостности. ETag не используется в качестве SHA-256. Целевой локальный файл не должен существовать. После скачивания создайте проект через стандартное меню File и выберите полученный TIFF.
+
+## 4. Организация данных и синхронизация
+
+Пример структуры хранилища при использовании префиксов по умолчанию:
 
 ```text
 s3://<bucket>/
   projects/<project-name>/
     project_description.json
-    ... project files and subdirectories ...
+    ... файлы и поддиректории проекта ...
     .spinetool-sync-manifest.json
   images/
-    ... raw TIFF files ...
+    ... исходные TIFF-файлы ...
   __spinetool-conflict-backups__/
-    ... remote conflict backups ...
+    ... удалённые резервные копии конфликтов ...
 ```
 
-The manifest (version 2) records relative paths, file sizes, modification times and SHA-256 digests. A local copy records the last acknowledged cloud state. The incremental scan reuses a previous digest when size and mtime_ns match. Download restores recorded modification times when possible. The first sync of a new workspace must use a new empty prefix, or adopt an existing manifest only when file contents agree.
+Манифест (версия 2) содержит относительные пути, размеры файлов, время их изменения и контрольные суммы SHA-256. Локальная копия манифеста фиксирует последнее подтверждённое состояние облачного проекта. Инкрементальное сканирование повторно использует сохранённую контрольную сумму при совпадении размера и `mtime_ns`. При скачивании по возможности восстанавливается зафиксированное время изменения файла.
 
-Normal sync blocks when it detects conflicting changes or remote-only changes relative to the common base. Remote deletion is disabled in the GUI. Locally deleted files can remain in S3. In supported conflicts with existing local and remote files, choosing cloud backs up the local copy and installs the verified cloud file; choosing both keeps a local copy outside the workspace and installs the cloud version; choosing local backs up the remote object and manifest before replacing the remote file. Only the selected conflict is acknowledged; repeat sync to inspect remaining conflicts. Local backups are under `.spinetool-s3-backups` next to the workspace, not inside the project.
+При первой синхронизации нового рабочего пространства необходимо использовать новый пустой префикс. Принять существующий манифест можно только при совпадении содержимого файлов.
 
-## 5. Automated checks and developer tools
+Обычная синхронизация блокируется при конфликтующих изменениях или изменениях только в облаке относительно общего базового состояния. Удаление объектов из S3 через GUI отключено: файлы, удалённые локально, могут оставаться в хранилище.
 
-From the repository root in the application environment:
+В поддерживаемых случаях конфликта, когда существуют и локальный, и удалённый файлы, доступны следующие варианты:
+
+| Выбор | Действие |
+|---|---|
+| Облачная версия | Сохранить резервную копию локального файла и установить проверенную облачную версию |
+| Обе версии | Сохранить локальную копию вне рабочего пространства и установить облачную версию |
+| Локальная версия | Сохранить резервную копию удалённого объекта и манифеста перед заменой удалённого файла |
+
+Подтверждается только выбранный конфликт. Для проверки остальных конфликтов повторите синхронизацию. Локальные резервные копии находятся в директории `.spinetool-s3-backups` рядом с рабочим пространством, а не внутри проекта.
+
+## 5. Автоматические проверки и инструменты разработчика
+
+Из корня репозитория в окружении приложения выполните:
 
 ```sh
 python scripts/s3_resolution_selftest.py
@@ -129,22 +155,24 @@ python scripts/s3_images_selftest.py
 python scripts/s3_publication_selftest.py
 ```
 
-These are offline regression tests with fake S3 clients: three conflict-resolution scenarios, six project-list/download checks and eight TIFF-related checks. The publication self-test additionally checks manifest privacy, configuration-file refusal, link refusal where supported, and explicit upload-path validation. They do not require actual credentials or a running S3 server.
+Это автономные регрессионные тесты с имитацией S3-клиента: три сценария разрешения конфликтов, шесть проверок поиска и скачивания проектов, восемь проверок работы с TIFF. Дополнительный тест подготовки публикации проверяет отсутствие локального пути в облачном манифесте, блокировку конфигурационных файлов, отказ от обработки ссылок при наличии поддержки их создания и проверку явных путей отправки. Для запуска тестов не нужны реальные ключи и работающий S3-сервер.
 
-Additional tools:
+Дополнительные инструменты:
 
-| File | Role |
+| Файл | Назначение |
 |---|---|
-| `utils/s3_storage.py` | S3 transfer, manifest comparison and conflict handling |
-| `utils/s3_config.py` | GUI connection configuration |
-| `utils/s3_images.py` | TIFF namespace and verified download |
-| `utils/local_object_storage.py` | Filesystem baseline (not a network benchmark) |
-| `application/widgets/qt_s3_sync.py` | GUI controller and worker jobs |
-| `scripts/s3_baseline.py` | Storage and manifest CLI |
-| `scripts/s3_conflict_guard.py` | Diagnostic common-base comparison |
-| `scripts/s3_transfer_benchmark.py` | Separate S3 API and disk transfer timing |
+| `utils/s3_storage.py` | Передача данных, сравнение манифестов, обработка конфликтов |
+| `utils/s3_config.py` | Настройка подключения для графического интерфейса |
+| `utils/s3_images.py` | Пространство TIFF и скачивание с проверкой целостности |
+| `utils/local_object_storage.py` | Локальная файловая реализация для базовых экспериментов (не сетевой бенчмарк) |
+| `application/widgets/qt_s3_sync.py` | Контроллер GUI и фоновые задачи |
+| `scripts/s3_baseline.py` | Консольные операции с хранилищем и манифестами |
+| `scripts/s3_conflict_guard.py` | Диагностическое сравнение с общим базовым состоянием |
+| `scripts/s3_transfer_benchmark.py` | Измерение времени передачи через S3 API и локальный диск |
 
-For CLI options, use `python scripts/s3_baseline.py --help` and `python scripts/s3_baseline.py sync-up --help`. Unlike the GUI, the CLI does not automatically load the repository `.env`; set credentials/region in the shell or use a boto3 profile, and supply the endpoint explicitly. The following Windows CMD example is for the local mock server only. Use an existing disposable directory `test-project` and a previously unused cloud prefix:
+Для просмотра аргументов CLI используйте `python scripts/s3_baseline.py --help` и `python scripts/s3_baseline.py sync-up --help`. В отличие от GUI, CLI не загружает автоматически `.env` из корня репозитория. Задайте учётные данные и регион в терминале или используйте профиль boto3; адрес сервера передавайте явно.
+
+Следующий пример предназначен для Windows CMD и только для локального имитатора S3. Используйте существующую отдельную тестовую папку `test-project` и ранее не использованный облачный префикс:
 
 ```cmd
 set AWS_ACCESS_KEY_ID=local-test
@@ -155,17 +183,21 @@ python scripts/s3_baseline.py sync-up test-project s3://spinetool-local/projects
 python scripts/s3_baseline.py download test-project-copy s3://spinetool-local/projects/cli-test --endpoint http://127.0.0.1:5000
 ```
 
-The raw `upload` command does not establish a common-base manifest and is not recommended for synchronized projects. `--delete-remote` is an explicit CLI-only destructive option; do not use it in the preliminary test. Use isolated prefixes and folders for the benchmark as it writes probe files and objects. API timings include service and client overhead; loopback and filesystem results are not measurements of internet bandwidth.
+Обычная команда `upload` не создаёт манифест общего базового состояния и не рекомендуется для синхронизируемых проектов. Параметр `--delete-remote` — явная операция удаления, доступная только в CLI; не используйте её при предварительном тестировании.
 
-## 6. Testing status and known limitations
+Для бенчмарка выделяйте отдельные префиксы и директории, поскольку он создаёт тестовые файлы и объекты. Измерения S3 API учитывают накладные расходы сервиса и клиента; результаты на loopback и локальной файловой системе не являются измерением пропускной способности интернет-соединения.
 
-- Offline regression scripts pass. Prior development testing used local Moto and RustFS; production laboratory storage and other users' full application installations still require acceptance tests.
-- Synchronization is manual, not a background service or a distributed filesystem. Transfers are at file level; there is no block-level delta transfer.
-- No distributed lock, conditional manifest commit or atomic multi-object transaction. Do not synchronize simultaneous writers. Network failures may leave a partially updated prefix or partially downloaded directory. Inspect the error and recover from backups; do not treat every failure as rollback. Use a fresh empty download folder on retry.
-- The metadata-first scan can miss edits that preserve both file size and modification time. It is not a full rehash every time. Out-of-band changes to S3 objects without corresponding manifest updates are not reliably detected by ordinary sync.
-- New S3 manifests omit the absolute workspace root; local manifests and diagnostic output may still include local paths. Existing remote manifests and backups can retain earlier paths. Project scans refuse `.env` / `.env.*` names and symbolic links or Windows reparse points outside the existing excluded internal directories. This is not a general secret scanner or protection against concurrent filesystem changes. Use only approved disposable data and do not select folders containing other credentials, unrelated files or links to external data.
-- GUI project opening depends on `project_description.json` and existing SpineTool2 project handling. Storage preserves relative file paths but does not migrate arbitrary project schemas or rewrite absolute references embedded in project files. Changes to the project schema require compatibility tests and, where necessary, a project-specific adapter.
-- Raw TIFF download uses a temporary file and hard-link publication; the destination filesystem must support hard links. TIFF decoding and scientific validity are outside the transfer integrity checks.
-- No production deployment, real-site bandwidth result, model registry, or ClearML integration is claimed for this release.
+## 6. Статус тестирования и известные ограничения
 
-Report issues in the associated pull request with the operating system, application version, operation, steps to reproduce and sanitized error output. Do not attach credentials, protected datasets or private endpoint details.
+- Автономные регрессионные тесты проходят. В процессе разработки проведены локальные испытания на Moto и RustFS. Необходимо дополнительно проверить работу с реальным хранилищем лаборатории и на установках приложения других пользователей.
+- Синхронизация запускается вручную, не является фоновой службой или распределённой файловой системой. Передача выполняется на уровне файлов; поблочная передача изменений не реализована.
+- Распределённая блокировка, условная запись манифеста и атомарная транзакция для нескольких объектов отсутствуют. Не допускайте одновременной синхронизации несколькими пользователями. При сетевой ошибке префикс или локальная директория могут остаться частично обновлёнными. Изучите ошибку и при необходимости восстановите данные из резервных копий; не считайте ошибку автоматическим откатом. Для повторного скачивания используйте новую пустую папку.
+- Сканирование по метаданным может не обнаружить изменение, если размер и время изменения файла сохранены. Полный расчёт контрольных сумм при каждом запуске не выполняется. Изменения объектов S3 сторонними средствами без обновления манифеста не всегда обнаруживаются обычной синхронизацией.
+- Новые облачные манифесты не содержат абсолютного пути к рабочему пространству. Локальные манифесты и диагностический вывод могут содержать локальные пути. Ранее созданные удалённые манифесты и резервные копии могут сохранять старые пути. При сканировании проектов блокируются имена `.env` и `.env.*`, символические ссылки и точки повторной обработки Windows вне уже исключённых внутренних директорий. Это не универсальный поиск секретов и не защита от параллельного изменения файловой системы. Используйте только разрешённые тестовые данные и не выбирайте папки с другими учётными данными, посторонними файлами или ссылками на внешние данные.
+- Открытие проекта через GUI зависит от `project_description.json` и существующих механизмов SpineTool2. Модуль сохраняет относительные пути файлов, но не выполняет миграцию произвольных схем проектов и не переписывает абсолютные ссылки внутри файлов проекта. При изменении схемы необходимы проверки совместимости и, при необходимости, адаптер конкретного типа проекта.
+- При скачивании исходного TIFF используется временный файл с последующим созданием жёсткой ссылки на него. Целевая файловая система должна поддерживать жёсткие ссылки. Декодирование TIFF и научная корректность изображения не проверяются механизмом контроля целостности передачи.
+- В данной версии не заявлены промышленное развёртывание, измерения сетевой пропускной способности на инфраструктуре лаборатории, реестр моделей и интеграция ClearML.
+
+## Обратная связь
+
+Сообщайте о найденных проблемах в соответствующем Pull Request. Указывайте операционную систему, версию приложения, выполняемую операцию, шаги воспроизведения и текст ошибки без конфиденциальных данных. Не прикладывайте ключи доступа, защищённые датасеты и сведения о закрытых адресах серверов.
