@@ -100,6 +100,7 @@ class Application(ShortcutsHandler):
 
             self._window: Window = Window(title)
             self._active_project: Optional[ProjectBase] = None
+            self._active_project_file = None
             self._preferences_dialog: Optional[QtPreferencesDialog] = None
 
             self._app.installEventFilter(self._window.get_event_filter())
@@ -114,6 +115,8 @@ class Application(ShortcutsHandler):
             self._window.exit.connect(self.on_exit)
             self._window.project_create.connect(self.on_project_create)
             self._window.project_open.connect(self.on_project_open)
+            self._window._qt_window._s3_sync.open_downloaded = self._open_s3_project
+            self._window._qt_window._s3_sync.current_project_file = lambda: self._active_project_file if self._active_project else None
             self._window.preferences_open.connect(self.on_preferences_open)
             self._window.save.connect(self.on_project_save)
 
@@ -237,18 +240,19 @@ class Application(ShortcutsHandler):
             directory=hist[0],
         )
         if path and path != "":
-            for type, project in TYPES.items():
-                if project.check_file(path):
-                    if self._active_project:
-                        self._openning = (path, type)
-                        self._openning_pbar = progress(
-                            total=0, desc="open project in queue"
-                        )
-                        self._active_project.close()
-                    else:
-                        self.open_project(path, type)
-                    return
-            show_warning("not recognize project type")
+            self._open_s3_project(path)
+
+    def _open_s3_project(self, path: str) -> None:
+        for type, project in TYPES.items():
+            if project.check_file(path):
+                if self._active_project:
+                    self._openning = (path, type)
+                    self._openning_pbar = progress(total=0, desc="open project in queue")
+                    self._active_project.close()
+                else:
+                    self.open_project(path, type)
+                return
+        show_warning("not recognize project type")
 
     def open_project(self, path: str, type: str) -> None:
         self._openning = None
@@ -257,6 +261,7 @@ class Application(ShortcutsHandler):
             self._openning_pbar = None
         self._update_theme(TYPES[type])
         self._active_project = TYPES[type].open(self._window, path)
+        self._active_project_file = str(Path(path).resolve()) if self._active_project else None
         if self._active_project:
             update_open_history(path)
             self._active_project.closed.connect(self.on_project_close)
@@ -312,6 +317,7 @@ class Application(ShortcutsHandler):
         self._window.set_shortcuts_handlers([self])
         self._active_project.closed.disconnect(self.on_project_close)
         self._active_project = None
+        self._active_project_file = None
         self._update_theme()
         if self._preferences_dialog:
             self._preferences_dialog.rebuild_dialog(
