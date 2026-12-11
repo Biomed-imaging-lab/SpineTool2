@@ -16,6 +16,7 @@ from application.widgets.qt_confirm_close_project_dialog import (
 )
 from application.widgets.qt_dock_widget import QtDockWidget
 from application.widgets.qt_notification import QtNotification
+from application.widgets.qt_s3_sync import S3SyncController
 from application.widgets.qt_status_bar import QtStatusBar
 from utils.notifications import Notification
 from utils.shortcuts import ShortcutsHandler
@@ -57,6 +58,7 @@ class QtMainWindow(QMainWindow):
 
         self._status_bar = QtStatusBar(self)
         self.setStatusBar(self._status_bar)
+        self._s3_sync = S3SyncController(self, self._status_bar)
 
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
@@ -244,6 +246,14 @@ class QtMainWindow(QMainWindow):
         super().resizeEvent(event)
 
     def closeEvent(self, event):
+        if self._s3_sync.is_busy:
+            from PyQt5.QtWidgets import QMessageBox
+            QMessageBox.information(
+                self, "S3",
+                "Дождитесь завершения синхронизации S3 перед закрытием окна.",
+            )
+            event.ignore()
+            return
         settings = ApplicationSettings.instance()
         if (
             event.spontaneous()
@@ -336,6 +346,8 @@ class Window(QObject):
 
         self.window_menu = qt_menus.QtWindowMenu(self)
         self.main_menu.addMenu(self.window_menu)
+
+        self.s3_menu = self._qt_window._s3_sync.add_menu(self.main_menu)
 
     def block_project_specific_actions(self, block: bool = True):
         self.file_menu.block_project_specific_actions(block)
